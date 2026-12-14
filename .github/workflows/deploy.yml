@@ -29,7 +29,7 @@ jobs:
       - name: Prepare public site
         run: |
           mkdir -p _site
-          cp index.html manifest.webmanifest sw.js restaurants.json icon.svg icon-192.png icon-512.png _site/
+          cp index.html manifest.webmanifest sw.js restaurants.json data-meta.json icon.svg icon-192.png icon-512.png _site/
           python -c "import json; a=json.load(open('_site/restaurants.json')); assert len(a)>6000; print(len(a))"
       - uses: actions/upload-pages-artifact@v4
         with:
