@@ -1,4 +1,10 @@
 {
-  "checked": "2026-12-14",
-  "count": 6978
+  "checked": "2026-12-20",
+  "count": 14120,
+  "regions": {
+    "서울": 6933,
+    "경기": 7187
+  },
+  "seoulDistricts": 25,
+  "gyeonggiMunicipalities": 31
 }
