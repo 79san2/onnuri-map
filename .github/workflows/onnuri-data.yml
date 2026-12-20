@@ -16,7 +16,7 @@ concurrency:
 jobs:
   update:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
         with:
@@ -39,22 +39,30 @@ jobs:
           temp=pathlib.Path(os.environ["RUNNER_TEMP"])
           old=json.loads(pathlib.Path("restaurants.json").read_text())
           new=json.loads((temp/"restaurants.json").read_text())
-          from build_restaurants import region, valid_coord, SEOUL, GYEONGGI, MERCHANT_SOURCE, SHOP_SOURCE
+          from build_restaurants import region, valid_coord, SEOUL, GYEONGGI, INCHEON, INCHEON_LEGACY, REFORM, MERCHANT_SOURCE, SHOP_SOURCE
           assert all(isinstance(x.get("name"),str) and x["name"] and isinstance(x.get("address"),str) and valid_coord(region(x["address"]),x["lat"],x["lon"]) and (x.get("digital") is True or x.get("paper") is True) and x.get("source")==MERCHANT_SOURCE and x.get("coordinateSource")==SHOP_SOURCE for x in new)
           from collections import Counter
           counts=Counter(region(x["address"])[0] for x in new)
           old_counts=Counter(region(x["address"])[0] for x in old if region(x["address"]))
           assert all(counts[p]>=n*0.90 for p,n in old_counts.items()), "Unexpected regional decrease; existing data preserved"
-          assert counts["서울"]>=6000 and counts["경기"]>=100, "Too few regional matches"
+          assert counts["서울"]>=6000 and counts["경기"]>=100 and counts["인천"]>=100, "Too few regional matches"
           seoul={region(x["address"])[1] for x in new if region(x["address"])[0]=="서울"}
           gyeonggi={region(x["address"])[1] for x in new if region(x["address"])[0]=="경기"}
           assert seoul==SEOUL, "Missing Seoul districts"
           assert gyeonggi==GYEONGGI, "Missing Gyeonggi municipalities: "+str(sorted(GYEONGGI-gyeonggi))
+          incheon={region(x["address"])[1] for x in new if region(x["address"])[0]=="인천"}
+          # All unchanged districts and each reformed historical area must be represented.
+          # If raw data uses legacy names, report them instead of claiming all new districts.
+          stable=INCHEON-{"제물포구","영종구","서해구","검단구"}
+          assert stable<=incheon, "Missing unchanged Incheon districts: "+str(sorted(stable-incheon))
+          assert ("중구" in incheon or {"제물포구","영종구"}<=incheon), "Missing old/new Jung district coverage"
+          assert ("동구" in incheon or "제물포구" in incheon), "Missing old/new Dong district coverage"
+          assert ("서구" in incheon or {"서해구","검단구"}<=incheon), "Missing old/new Seo district coverage"
           assert len({(x["name"],x["address"]) for x in new})==len(new), "Duplicates"
-          print("Validated",len(new),"records",dict(counts),"coverage",len(seoul),len(gyeonggi))
+          print("Validated",len(new),"records",dict(counts),"coverage",len(seoul),len(gyeonggi),sorted(incheon))
           pathlib.Path("restaurants.json").write_text(json.dumps(new,ensure_ascii=False,indent=2)+"\n",encoding="utf-8")
           checked=datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=9))).date().isoformat()
-          pathlib.Path("data-meta.json").write_text(json.dumps({"checked":checked,"count":len(new),"regions":dict(counts),"seoulDistricts":len(seoul),"gyeonggiMunicipalities":len(gyeonggi)},ensure_ascii=False,indent=2)+"\n",encoding="utf-8")
+          pathlib.Path("data-meta.json").write_text(json.dumps({"checked":checked,"count":len(new),"regions":dict(counts),"seoulDistricts":len(seoul),"gyeonggiMunicipalities":len(gyeonggi),"incheonDistrictNames":sorted(incheon),"incheonCurrentDistrictsVerified":len(incheon & INCHEON)},ensure_ascii=False,indent=2)+"\n",encoding="utf-8")
           PY
       - name: Publish validated dataset only
         run: |
@@ -62,7 +70,7 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add restaurants.json data-meta.json
           if git diff --cached --quiet; then exit 0; fi
-          git commit -m "Update validated Seoul and Gyeonggi Onnuri restaurants"
+          git commit -m "Update validated Seoul Gyeonggi and Incheon Onnuri restaurants"
           for attempt in 1 2 3; do
             git fetch origin main
             git rebase origin/main || { git rebase --abort; exit 1; }
