@@ -1,6 +1,11 @@
 name: 서울 온누리 식당 데이터 갱신
 on:
   workflow_dispatch:
+  push:
+    paths:
+      - 'build_restaurants.py'
+      - 'test_regions.py'
+      - '.github/workflows/onnuri-data.yml'
   schedule:
     - cron: '0 0 1 * *'
 permissions:
@@ -11,7 +16,7 @@ concurrency:
 jobs:
   update:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
@@ -19,6 +24,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Test regional matching
+        run: python -m unittest test_regions.py
       - name: Download official public data
         run: |
           python download_public.py 3060079 "$RUNNER_TEMP/merchants.csv"
@@ -32,17 +39,22 @@ jobs:
           temp=pathlib.Path(os.environ["RUNNER_TEMP"])
           old=json.loads(pathlib.Path("restaurants.json").read_text())
           new=json.loads((temp/"restaurants.json").read_text())
-          assert len(new)>=len(old)*0.90, "Unexpected data decrease; existing data preserved"
-          assert len(new)>=100, "Too few matches; review input and matching"
-          assert all(isinstance(x.get("name"),str) and x["name"] and isinstance(x.get("address"),str) and x["address"].startswith("서울") and math.isfinite(x["lat"]) and math.isfinite(x["lon"]) and 37.4<=x["lat"]<=37.75 and 126.75<=x["lon"]<=127.2 and (x.get("digital") is True or x.get("paper") is True) for x in new)
-          import re
-          districts={re.match(r"서울(?:특별시)?\s+(\S+구)",x["address"]).group(1) for x in new if re.match(r"서울(?:특별시)?\s+(\S+구)",x["address"])}
-          assert len(districts)==25, "Missing Seoul districts"
+          from build_restaurants import region, valid_coord, SEOUL, GYEONGGI, MERCHANT_SOURCE, SHOP_SOURCE
+          assert all(isinstance(x.get("name"),str) and x["name"] and isinstance(x.get("address"),str) and valid_coord(region(x["address"]),x["lat"],x["lon"]) and (x.get("digital") is True or x.get("paper") is True) and x.get("source")==MERCHANT_SOURCE and x.get("coordinateSource")==SHOP_SOURCE for x in new)
+          from collections import Counter
+          counts=Counter(region(x["address"])[0] for x in new)
+          old_counts=Counter(region(x["address"])[0] for x in old if region(x["address"]))
+          assert all(counts[p]>=n*0.90 for p,n in old_counts.items()), "Unexpected regional decrease; existing data preserved"
+          assert counts["서울"]>=6000 and counts["경기"]>=100, "Too few regional matches"
+          seoul={region(x["address"])[1] for x in new if region(x["address"])[0]=="서울"}
+          gyeonggi={region(x["address"])[1] for x in new if region(x["address"])[0]=="경기"}
+          assert seoul==SEOUL, "Missing Seoul districts"
+          assert gyeonggi==GYEONGGI, "Missing Gyeonggi municipalities: "+str(sorted(GYEONGGI-gyeonggi))
           assert len({(x["name"],x["address"]) for x in new})==len(new), "Duplicates"
-          print(f"Validated {len(new)} records across {len(districts)} districts")
+          print("Validated",len(new),"records",dict(counts),"coverage",len(seoul),len(gyeonggi))
           pathlib.Path("restaurants.json").write_text(json.dumps(new,ensure_ascii=False,indent=2)+"\n",encoding="utf-8")
           checked=datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=9))).date().isoformat()
-          pathlib.Path("data-meta.json").write_text(json.dumps({"checked":checked,"count":len(new)},ensure_ascii=False,indent=2)+"\n",encoding="utf-8")
+          pathlib.Path("data-meta.json").write_text(json.dumps({"checked":checked,"count":len(new),"regions":dict(counts),"seoulDistricts":len(seoul),"gyeonggiMunicipalities":len(gyeonggi)},ensure_ascii=False,indent=2)+"\n",encoding="utf-8")
           PY
       - name: Publish validated dataset only
         run: |
@@ -50,7 +62,7 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add restaurants.json data-meta.json
           if git diff --cached --quiet; then exit 0; fi
-          git commit -m "Update validated Seoul Onnuri restaurants"
+          git commit -m "Update validated Seoul and Gyeonggi Onnuri restaurants"
           for attempt in 1 2 3; do
             git fetch origin main
             git rebase origin/main || { git rebase --abort; exit 1; }
